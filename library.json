@@ -1,6 +1,6 @@
 {
   "name": "arduino-helper",
-  "keywords": "rtos, thread, cli",
+  "keywords": "arduino, esp-idf, rtos, thread, cli",
   "description": "A simple libraries for embedded C++.",
   "repository": {
     "type": "git",
