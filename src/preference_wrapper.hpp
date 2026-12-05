@@ -36,7 +36,11 @@ public:
     /** 現在の値をTへ変換して返す。 */
     operator T() const { return value; }
 
-    template<typename R> R to() const { return static_cast<R>(value); }
+    /** 現在の値を返す */
+    T to() const { return value; }
+
+    /** 現在の値の参照を返す */
+    const T& as() const { return value; }
 
     /** 値を更新し、NVSへ保存する。 */
     NvsProperty& operator=(const T& newValue) {
@@ -76,6 +80,12 @@ public:
 
     /** 現在の値をStringへ変換して返す。 */
     operator String() const { return value; }
+
+    /** 現在の値を返す */
+    String to() const { return value; }
+
+    /** 現在の値の参照を返す */
+    const String& as() const { return value; }
 
     /** 内部StringのC文字列ポインターを返す。 */
     const char* c_str() const { return value.c_str(); }
