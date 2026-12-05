@@ -36,6 +36,8 @@ public:
     /** 現在の値をTへ変換して返す。 */
     operator T() const { return value; }
 
+    template<typename R> R to() const { return static_cast<R>(value); }
+
     /** 値を更新し、NVSへ保存する。 */
     NvsProperty& operator=(const T& newValue) {
         value = newValue;

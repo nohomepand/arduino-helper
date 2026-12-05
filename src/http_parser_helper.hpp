@@ -10,7 +10,7 @@
 #include <IPAddress.h>
 #include <cstdint>
 
-#define HTTP_PARSER_URL_PORT_UNDEFINED (0)
+#define HTTP_PARSER_HELPER_PORT_UNDEFINED (0)
 
 /**
  * @brief ESP-IDF http-parserを使ってURLの主要な構成要素を取得する。
@@ -36,11 +36,11 @@ public:
     /**
      * @brief URLを解析する。
      * @param url 解析するURL。
-     * @param default_port URLにポートがない場合に設定するポート。既定値は HTTP_PARSER_URL_PORT_UNDEFINED。
+     * @param default_port URLにポートがない場合に設定するポート。既定値は HTTP_PARSER_HELPER_PORT_UNDEFINED。
      * @return URLを解析できた場合はtrue。
      * @note 呼び出し時に以前の解析結果を消去します。失敗時は無効状態になります。
      */
-    bool parse(const String& url, const uint16_t default_port = HTTP_PARSER_URL_PORT_UNDEFINED) {
+    bool parse(const String& url, const uint16_t default_port = HTTP_PARSER_HELPER_PORT_UNDEFINED) {
         clear();
 
         struct http_parser_url u;
@@ -78,7 +78,7 @@ public:
         _user.clear();
         _pass.clear();
         _host.clear();
-        _port = HTTP_PARSER_URL_PORT_UNDEFINED;
+        _port = HTTP_PARSER_HELPER_PORT_UNDEFINED;
         _path.clear();
     }
 
@@ -117,7 +117,7 @@ private:
     String _user;
     String _pass;
     String _host;
-    uint16_t _port = HTTP_PARSER_URL_PORT_UNDEFINED;
+    uint16_t _port = HTTP_PARSER_HELPER_PORT_UNDEFINED;
     String _path;
 
     static String extract(const String& url, const struct http_parser_url& u, enum http_parser_url_fields field) {
@@ -143,7 +143,7 @@ private:
  * @note 失敗時は出力先を変更しません。
  * @note ポートは10進数の数字のみを受け付けます。IPv6アドレス形式には対応しません。
  */
-bool parse_host_port(const String& host_port, String* out_host, uint16_t* out_port, const uint16_t default_port = 0) {
+bool parse_host_port(const String& host_port, String* out_host, uint16_t* out_port, const uint16_t default_port = HTTP_PARSER_HELPER_PORT_UNDEFINED) {
     const int colonIdx = host_port.indexOf(':');
     String host;
     uint32_t port = default_port;

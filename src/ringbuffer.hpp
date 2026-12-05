@@ -8,6 +8,7 @@
 #include <vector>
 #include <memory>
 #include <utility>
+#include <cstring>
 
 #if defined(_MSVC_LANG)
 #define ARDUINO_HELPER_CXX_STANDARD _MSVC_LANG
@@ -282,9 +283,9 @@ private:
  * コピーはできませんが、ムーブできます。スレッドセーフではありません。
  *
  * TにはC配列型ではなく、std::arrayなどの値型を指定してください。
+ * 一括取り出し時、trivially copyableでないTは出力先へムーブ代入可能である必要があります。
  *
- * @tparam T 格納する要素型。emplace_back()の引数で構築可能で、
- *           pop_front()で出力先へムーブ代入可能であること。
+ * @tparam T 格納する要素型。emplace_back()の引数で構築可能であること。
  */
 template <typename T>
 class RingBuffer {
@@ -293,7 +294,7 @@ public:
      * @brief 指定容量のバッファを作る。
      * @param capacity 格納可能な要素数。1以上を指定すること。
      */
-    explicit RingBuffer(std::size_t capacity)
+    explicit RingBuffer(size_t capacity)
         : _allocator(),
           _buffer(capacity == 0 ? nullptr : _allocator.allocate(capacity)),
           _capacity(capacity),
@@ -378,8 +379,7 @@ public:
     template <typename... Args>
     bool emplace_back(Args&&... args) {
         if (_count == _capacity) return false;
-        std::allocator_traits<std::allocator<T>>::construct(
-            _allocator, _buffer + _write, std::forward<Args>(args)...);
+        std::allocator_traits<std::allocator<T>>::construct(_allocator, _buffer + _write, std::forward<Args>(args)...);
         _write = next(_write);
         ++_count;
         return true;
@@ -400,13 +400,118 @@ public:
         return true;
     }
 
+    /**
+     * @brief 初期化済み配列から要素をコピー構築して末尾へ追加する。
+     * @param in コピー元のT配列。
+     * @param len コピー元の要素数。
+     * @return 実際に追加した要素数。
+     * @note 格納先のオブジェクト生存期間を開始するため、要素ごとにコピー構築します。
+     */
+    size_t pushes_back(const T* in, const size_t len) {
+        if (in == nullptr || len == 0) return 0;
+
+        const size_t count = (len < _capacity - _count) ? len : _capacity - _count;
+        size_t pushed = 0;
+        while (pushed < count) {
+            std::allocator_traits<std::allocator<T>>::construct(_allocator, _buffer + _write, in[pushed]);
+            _write = next(_write);
+            ++_count;
+            ++pushed;
+        }
+        return pushed;
+    }
+
+    /**
+     * @brief vectorの先頭から最大len個をコピー構築して末尾へ追加する。
+     * @param in コピー元。参照で受け取るためvector全体を複製しない。
+     * @param len 追加する最大要素数。
+     * @return 実際に追加した要素数。
+     */
+    size_t pushes_back(const std::vector<T>& in, const size_t len) {
+        const size_t count = (len < in.size()) ? len : in.size();
+        return pushes_back<typename std::vector<T>::const_iterator>(in.cbegin(), in.cbegin() + count);
+    }
+
+    /**
+     * @brief イテレーター範囲をコピー構築して末尾へ追加する。
+     * @tparam InputIt 入力イテレーター型。
+     * @param begin 範囲の先頭。
+     * @param end 範囲の終端（含まない）。
+     * @return 実際に追加した要素数。満杯になった時点で終了する。
+     */
+    template <typename InputIt>
+    size_t pushes_back(InputIt begin, InputIt end) {
+        size_t pushed = 0;
+        while (begin != end && _count < _capacity) {
+            std::allocator_traits<std::allocator<T>>::construct(_allocator, _buffer + _write, *begin);
+            _write = next(_write);
+            ++_count;
+            ++pushed;
+            ++begin;
+        }
+        return pushed;
+    }
+
+    /**
+     * @brief 先頭から最大len個を、初期化済み配列へFIFO順に取り出す。
+     * @param out 取り出した要素を書き込む配列。
+     * @param len 出力配列の要素数。
+     * @return 実際に取り出した要素数。
+     * @note trivially copyableなTは折り返しを分割してmemcpyし、他の型はムーブ代入します。
+     */
+    size_t pops_front(T* out, const size_t len) {
+        if (out == nullptr || len == 0 || _count == 0) return 0;
+
+        const size_t count = (len < _count) ? len : _count;
+        popFrontImpl(out, count, typename std::is_trivially_copyable<T>::type());
+        return count;
+    }
+
+    /**
+     * @brief 先頭から最大len個をvectorの既存要素へ取り出す。
+     * @param out 取り出し先。書き込み可能な既存要素が必要で、vectorは拡張しない。
+     * @param len 取り出す最大要素数。
+     * @return 実際に取り出した要素数。
+     * @note vectorをコピー・拡張せず、trivially copyableなTではmemcpyを利用します。
+     *       vector<bool>は専用のイテレーター経路を使います。
+     */
+    size_t pops_front(std::vector<T>& out, const size_t len) {
+        const size_t count = (len < out.size()) ? len : out.size();
+        return popsFrontVector(out, count, typename std::is_same<T, bool>::type());
+    }
+
+    /**
+     * @brief 先頭から出力イテレーター範囲に要素を移す。
+     * @tparam OutputIt 出力イテレーター型。*beginへのT代入が可能であること。
+     * @param begin 出力範囲の先頭。
+     * @param end 出力範囲の終端（含まない）。
+     * @return 実際に取り出した要素数。
+     */
+    template <typename OutputIt>
+    size_t pops_front(OutputIt begin, OutputIt end) {
+        size_t popped = 0;
+        while (begin != end && _count != 0) {
+            T* item = _buffer + _read;
+            *begin = std::move(*item);
+            std::allocator_traits<std::allocator<T>>::destroy(_allocator, item);
+            _read = next(_read);
+            --_count;
+            ++popped;
+            ++begin;
+        }
+        if (_count == 0) {
+            _write = _read;
+        }
+        return popped;
+    }
+
     /** @brief 格納可能な要素数を返す。 */
-    std::size_t capacity() const {
+    size_t capacity() const {
         return _capacity;
     }
 
     /** @brief 現在格納されている要素数を返す。 */
-    std::size_t size() const {
+    size_t size() const {
         return _count;
     }
 
@@ -421,8 +526,7 @@ public:
      */
     void purge() {
         while (_count != 0) {
-            std::allocator_traits<std::allocator<T>>::destroy(
-                _allocator, _buffer + _read);
+            std::allocator_traits<std::allocator<T>>::destroy(_allocator, _buffer + _read);
             _read = next(_read);
             --_count;
         }
@@ -430,20 +534,83 @@ public:
     }
 
 private:
-    std::size_t next(std::size_t index) const {
-        return index + 1 == _capacity ? 0 : index + 1;
+    size_t popsFrontVector(std::vector<T>& out, size_t count, std::false_type) {
+        return pops_front(out.data(), count);
     }
 
+    size_t popsFrontVector(std::vector<T>& out, size_t count, std::true_type) {
+        // Special handling for std::vector<bool> due to proxy iterators
+        size_t popped = 0;
+        while (popped < count && _count != 0) {
+    void popFrontImpl(T* out, size_t count, std::true_type) {
+        static_assert(std::is_trivially_copyable<T>::value && std::is_standard_layout<T>::value,
+                      "T must be trivially copyable and standard layout for memcpy to be safe");
+        const size_t firstChunk = (count < _capacity - _read) ? count : _capacity - _read;
+        std::memcpy(static_cast<void*>(out), static_cast<void const*>(_buffer + _read), firstChunk * sizeof(T));
+        if (firstChunk < count) {
+            std::memcpy(static_cast<void*>(out + firstChunk), static_cast<void const*>(_buffer), (count - firstChunk) * sizeof(T));
+        }
+
+        destroyFront(count);
+    }
+        }
+        return popped;
+    }
+
+    void popFrontImpl(T* out, size_t count, std::true_type) {
+        const size_t firstChunk = (count < _capacity - _read) ? count : _capacity - _read;
+        std::memcpy(out, _buffer + _read, firstChunk * sizeof(T));
+        if (firstChunk < count) {
+            std::memcpy(out + firstChunk, _buffer, (count - firstChunk) * sizeof(T));
+        }
+
+        destroyFront(count);
+    }
+
+    void popFrontImpl(T* out, size_t count, std::false_type) {
+        for (size_t i = 0; i < count; ++i) {
+            T* item = _buffer + _read;
+            out[i] = std::move(*item);
+            std::allocator_traits<std::allocator<T>>::destroy(_allocator, item);
+            _read = next(_read);
+            --_count;
+        }
+        if (_count == 0) {
+            _write = _read;
+        }
+    }
+
+    void destroyFront(size_t count) {
+        for (size_t i = 0; i < count; ++i) {
+            std::allocator_traits<std::allocator<T>>::destroy(_allocator, _buffer + _read);
+            _read = next(_read);
+            --_count;
+        }
+        if (_count == 0) {
+            _write = _read;
+        }
+    }
+
+    size_t next(size_t index) const {
+        return index + 1 == _capacity ? 0 : index + 1;
+    /**
+     * @brief Move後のオブジェクトを安全にデフォルト状態へリセットする。
+     *
+     * このメソッドはmove操作後に呼び出され、バッファポインタ以外のメンバを初期化します。
+     * 外部から呼び出す必要はありません。
+     */
     void reset() {
+        _capacity = _write = _read = _count = 0;
+    }
         _capacity = _write = _read = _count = 0;
     }
 
     std::allocator<T> _allocator;
     T* _buffer;
-    std::size_t _capacity;
-    std::size_t _write;
-    std::size_t _read;
-    std::size_t _count;
+    size_t _capacity;
+    size_t _write;
+    size_t _read;
+    size_t _count;
 };
 
 #undef ARDUINO_HELPER_CXX_STANDARD
